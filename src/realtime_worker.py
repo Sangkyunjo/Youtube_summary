@@ -1,8 +1,10 @@
 """Mac-side supervised playback worker; never downloads YouTube media."""
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -38,6 +40,15 @@ def _concat_filter(segments):
                     for i, (start, end) in enumerate(segments))
     joined = ''.join(f'[s{i}]' for i in range(len(segments)))
     return f'{trims}{joined}concat=n={len(segments)}:v=0:a=1[out]'
+
+
+def validate_recorded_speech(text):
+    """Reject sustained Whisper loops observed after a discontinuous capture."""
+    words = re.findall(r'\w+', text.lower())
+    phrases = list(zip(*(words[offset:] for offset in range(5))))
+    counts = Counter(phrases)
+    if phrases and sum(counts[p] >= 8 for p in phrases) > len(phrases) / 2:
+        raise ValueError('녹음 전사에 같은 구절이 반복되어 요약을 보류합니다')
 
 
 def record(queue, vid, seconds, cut_interruptions=False, capture_device=None, output_device=None):
@@ -81,6 +92,9 @@ def record(queue, vid, seconds, cut_interruptions=False, capture_device=None, ou
     old_term = signal.signal(signal.SIGTERM, interrupted)
     temp_area = tempfile.TemporaryDirectory(prefix='youtube-playback-')
     try:
+        if capture_device == output_device == 'Jump Desktop Audio':
+            from autoplay import jump_recorder
+            env['FKB_JUMP_PCM'] = str(jump_recorder())
         temp = temp_area.name
         import yaml
         cfg['workspace'] = temp
@@ -162,6 +176,7 @@ def record(queue, vid, seconds, cut_interruptions=False, capture_device=None, ou
                        check=True, timeout=3600)
         from transcribe import cleanup
         text = cleanup(out.with_suffix('.txt').read_text(encoding='utf-8', errors='replace'))
+        validate_recorded_speech(text)
         queue.finish(vid, text, Path(model).name)
         print(json.dumps({'video_id': vid, 'status': 'ready', 'characters': len(text)}), flush=True)
     except BaseException as e:

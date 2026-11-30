@@ -93,9 +93,15 @@ class AudioRouteTest(unittest.TestCase):
         def signal(hz, samples):
             return [round(700 * math.sin(2 * math.pi * hz * i / 16000)) for i in range(samples)]
 
-        self.assertIsNotNone(autoplay.coherent_tone_level(signal(660, 16000)))
+        self.assertIsNotNone(autoplay.coherent_tone_level(signal(660, 40000)))
         for pcm in ([0] * 16000, signal(440, 16000), signal(660, 1600)):
             self.assertIsNone(autoplay.coherent_tone_level(pcm))
+
+    def test_transcript_with_sustained_decoder_loop_is_rejected(self):
+        from realtime_worker import validate_recorded_speech
+        with self.assertRaisesRegex(ValueError, '같은 구절'):
+            validate_recorded_speech('국립대표위원회에 참고되고 ' * 40)
+        validate_recorded_speech(' '.join(f'문장{i}에 등장합니다' for i in range(100)))
 
     def test_held_capture_lock_is_busy_not_a_failure(self):
         with patch.object(autoplay, 'capture_lock', side_effect=autoplay.CaptureBusy('active')):

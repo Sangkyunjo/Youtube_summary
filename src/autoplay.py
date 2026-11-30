@@ -8,6 +8,7 @@ it is reported, never worked around.
 """
 import array
 from collections import deque
+import hashlib
 import logging
 import math
 import os
@@ -17,7 +18,6 @@ import sys
 import tempfile
 import threading
 import time
-import wave
 from pathlib import Path
 
 from realtime_fallback import get_project_root, interrupted, load_config
@@ -189,53 +189,54 @@ def loopback_level(output, input_name):
         return mean_volume(capture) if capture.exists() else None
 
 
+def jump_recorder():
+    source = Path(__file__).with_name('jump_audio.c')
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
+    cache = Path.home() / 'Library/Caches/Youtube_summary'
+    cache.mkdir(parents=True, exist_ok=True)
+    binary = cache / f'jump-audio-{digest}'
+    if not binary.exists():
+        with tempfile.TemporaryDirectory(dir=cache) as build:
+            compiled = Path(build) / 'jump-audio'
+            subprocess.run(['/usr/bin/clang', '-O2', '-framework', 'AudioToolbox', '-framework',
+                            'CoreAudio', '-framework', 'CoreFoundation', str(source), '-o', str(compiled)],
+                           check=True, timeout=90)
+            compiled.replace(binary)
+    return binary
+
+
 def jump_loopback_level():
-    """Measure a known tone in the same mono PCM mix used for actual recording."""
-    name = 'Jump Desktop Audio'
-    index = input_index(name)
-    if index is None or default_output() != name:
+    """Measure tone continuity on the actual recorder's native mono PCM feed."""
+    if default_output() != 'Jump Desktop Audio':
         return None
     with tempfile.TemporaryDirectory(prefix='youtube-jump-probe-') as temp:
         tone = Path(temp) / 'tone.wav'
-        audio = Path(temp) / 'capture.wav'
-        # Calibrate to program audio level. Jump exposes eight channels; its mono
-        # mix attenuates the original quiet BlackHole test tone considerably.
+        audio = Path(temp) / 'capture.pcm'
         subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i',
                         'sine=frequency=660:duration=2.5', '-af', 'volume=2', str(tone)],
                        check=True, timeout=10)
-        rec = subprocess.Popen(['ffmpeg', '-nostdin', '-loglevel', 'error', '-f', 'avfoundation',
-                                '-i', f':{index}', '-af', 'aresample=async=1000:first_pts=0',
-                                '-ar', '16000', '-ac', '1', '-flush_packets', '1',
-                                str(audio)])
-        try:
-            deadline = time.monotonic() + 10
-            while not audio.exists() or audio.stat().st_size < 4096:
-                if rec.poll() is not None or time.monotonic() >= deadline:
-                    raise PlaybackStopped('Jump Desktop Audio 입력 프레임 대기 시간 초과')
-                time.sleep(0.05)
-            subprocess.run(['afplay', str(tone)], check=True, timeout=10)
-            time.sleep(0.25)
-        finally:
-            if rec.poll() is None:
-                rec.terminate()
-                try:
-                    rec.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    rec.kill()
-                    rec.wait()
-        if default_output() != name:
+        with audio.open('wb') as output:
+            rec = subprocess.Popen([jump_recorder()], stdout=output)
+            try:
+                deadline = time.monotonic() + 10
+                while audio.stat().st_size < 4096:
+                    if rec.poll() is not None or time.monotonic() >= deadline:
+                        raise PlaybackStopped('Jump Desktop Audio 입력 프레임 대기 시간 초과')
+                    time.sleep(0.05)
+                subprocess.run(['afplay', str(tone)], check=True, timeout=10)
+                time.sleep(0.15)
+            finally:
+                if rec.poll() is None:
+                    rec.terminate()
+                rec.wait(timeout=5)
+        if default_output() != 'Jump Desktop Audio':
             raise PlaybackStopped('시험음 재생 중 기본 출력이 변경됐습니다')
-        with wave.open(str(audio), 'rb') as wav:
-            pcm = array.array('h', wav.readframes(wav.getnframes()))
-        return coherent_tone_level(pcm)
+        pcm = array.array('h', audio.read_bytes())
+        return coherent_tone_level(pcm[::3])  # 48 to 16 kHz for the known 660 Hz tone.
 
 
 def coherent_tone_level(pcm):
-    """Find the calibrated tone across 400 ms within the 2.5-second probe.
-
-    Jump can return discontinuous buffers. Short correlations retain frequency
-    specificity without requiring adjacent buffers to preserve the tone's phase.
-    """
+    """Require the known tone in at least 90% of its 2.5-second duration."""
     block = 400  # 25 ms at 16 kHz
     phase = [2 * math.pi * 660 * i / 16000 for i in range(block)]
     sine, cosine = [math.sin(p) for p in phase], [math.cos(p) for p in phase]
@@ -249,7 +250,7 @@ def coherent_tone_level(pcm):
         db = 10 * math.log10(max(1, tone_power) / 32768**2)
         recent.append(db if tone_power >= total_power * 0.5 and db >= LOOPBACK_MIN_DB else None)
         detected = [level for level in recent if level is not None]
-        if len(detected) >= 16:
+        if len(detected) >= 90:
             return min(detected)
     return None
 
