@@ -161,6 +161,12 @@ def loopback_level(output, input_name):
         return None
     set_output(output)
     time.sleep(1)
+    def check_selected():
+        current = default_output()
+        if current != output:
+            raise PlaybackStopped(f'출력 선택 {output}, 실제 기본 출력 {current or "확인 불가"}')
+
+    check_selected()
     tone = get_project_root() / 'data' / '.loopback-tone.wav'
     if not tone.exists():
         subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
@@ -175,9 +181,11 @@ def loopback_level(output, input_name):
             time.sleep(0.3)
             subprocess.run(['afplay', str(tone)], timeout=30)
             recorder.wait(timeout=30)
+            check_selected()
         finally:
             if recorder.poll() is None:
                 recorder.kill()
+                recorder.wait()
         return mean_volume(capture) if capture.exists() else None
 
 
@@ -218,11 +226,14 @@ class AudioRoute:
         release = capture_lock() if self.hold_lock else (lambda: None)
         try:
             self.previous = default_output()
+            problems = []
             for output, input_name in self.routes:
                 try:
                     level = loopback_level(output, input_name)
                 except Exception as error:
                     logger.warning('loopback probe %s -> %s failed: %s', output, input_name, error)
+                    reason = str(error) if isinstance(error, PlaybackStopped) else type(error).__name__
+                    problems.append(f'{output}: {reason}')
                     level = None
                 self.levels[f'{output}->{input_name}'] = level
                 if level is not None and level >= LOOPBACK_MIN_DB:
@@ -232,7 +243,8 @@ class AudioRoute:
                     return self
             measured = ', '.join(f'{pair} {"없음" if level is None else f"{level:.0f}dB"}'
                                  for pair, level in self.levels.items())
-            raise PlaybackStopped(f'녹음되는 소리 경로를 찾지 못했습니다 ({measured})')
+            details = ' / '.join(problems)
+            raise PlaybackStopped(f'녹음되는 소리 경로를 찾지 못했습니다 ({measured})' + (f' · {details}' if details else ''))
         except BaseException:
             self.__exit__(None, None, None)
             raise
