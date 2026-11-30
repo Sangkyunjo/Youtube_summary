@@ -58,9 +58,7 @@ def record(queue, vid, seconds, cut_interruptions=False, capture_device=None, ou
     route = None
     try:
         if not capture_device:
-            # Supervised playback: verify a route that carries sound with a test tone and
-            # switch the system output to it, instead of trusting the course setup
-            # (Jump Desktop Audio loops back below fkb-rec's silence threshold).
+            # Verify the active loopback under the existing capture lock.
             from autoplay import AudioRoute
             route = AudioRoute(hold_lock=False).__enter__()
             capture_device, output_device = route.input, route.output

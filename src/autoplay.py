@@ -6,6 +6,8 @@ quarter second and submitted as worker evidence, so ads and stalls can be cut
 from the recording afterwards. A bot check or consent wall stops the session:
 it is reported, never worked around.
 """
+import array
+from collections import deque
 import logging
 import math
 import os
@@ -15,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import wave
 from pathlib import Path
 
 from realtime_fallback import get_project_root, interrupted, load_config
@@ -29,10 +32,7 @@ OUTPUT_TOOL_SOURCE = Path.home() / 'PersonalAgent' / 'fanding-kb' / 'lib' / 'fkb
 FKB_LIB = Path.home() / 'PersonalAgent' / 'fanding-kb' / 'lib'
 
 # System output -> loopback input pairs, tried in order until a test tone is heard.
-# Measured on 2026-11-16: Fanding Capture and BlackHole alone record a tone at about
-# -38 dB; Jump Desktop Audio loops back near -58 dB, under fkb-rec's -50 dB silence
-# check, which is how the 2026-11-08 attempts ended as "silence". The course setup in
-# fanding-kb/config.yaml is left as it is.
+# When Jump owns the default output, verify its own loopback before these local routes.
 ROUTES = ((CAPTURE_OUTPUT, CAPTURE_INPUT), ('BlackHole 2ch', 'BlackHole 2ch'))
 LOOPBACK_MIN_DB = -45.0
 TONE_SECONDS = 2
@@ -189,6 +189,71 @@ def loopback_level(output, input_name):
         return mean_volume(capture) if capture.exists() else None
 
 
+def jump_loopback_level():
+    """Measure a known tone in the same mono PCM mix used for actual recording."""
+    name = 'Jump Desktop Audio'
+    index = input_index(name)
+    if index is None or default_output() != name:
+        return None
+    with tempfile.TemporaryDirectory(prefix='youtube-jump-probe-') as temp:
+        tone = Path(temp) / 'tone.wav'
+        audio = Path(temp) / 'capture.wav'
+        # Calibrate to program audio level. Jump exposes eight channels; its mono
+        # mix attenuates the original quiet BlackHole test tone considerably.
+        subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i',
+                        'sine=frequency=660:duration=2.5', '-af', 'volume=2', str(tone)],
+                       check=True, timeout=10)
+        rec = subprocess.Popen(['ffmpeg', '-nostdin', '-loglevel', 'error', '-f', 'avfoundation',
+                                '-i', f':{index}', '-af', 'aresample=async=1000:first_pts=0',
+                                '-ar', '16000', '-ac', '1', '-flush_packets', '1',
+                                str(audio)])
+        try:
+            deadline = time.monotonic() + 10
+            while not audio.exists() or audio.stat().st_size < 4096:
+                if rec.poll() is not None or time.monotonic() >= deadline:
+                    raise PlaybackStopped('Jump Desktop Audio 입력 프레임 대기 시간 초과')
+                time.sleep(0.05)
+            subprocess.run(['afplay', str(tone)], check=True, timeout=10)
+            time.sleep(0.25)
+        finally:
+            if rec.poll() is None:
+                rec.terminate()
+                try:
+                    rec.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    rec.kill()
+                    rec.wait()
+        if default_output() != name:
+            raise PlaybackStopped('시험음 재생 중 기본 출력이 변경됐습니다')
+        with wave.open(str(audio), 'rb') as wav:
+            pcm = array.array('h', wav.readframes(wav.getnframes()))
+        return coherent_tone_level(pcm)
+
+
+def coherent_tone_level(pcm):
+    """Find the calibrated tone across 400 ms within the 2.5-second probe.
+
+    Jump can return discontinuous buffers. Short correlations retain frequency
+    specificity without requiring adjacent buffers to preserve the tone's phase.
+    """
+    block = 400  # 25 ms at 16 kHz
+    phase = [2 * math.pi * 660 * i / 16000 for i in range(block)]
+    sine, cosine = [math.sin(p) for p in phase], [math.cos(p) for p in phase]
+    recent = deque(maxlen=100)
+    for offset in range(0, len(pcm) - block + 1, block):
+        part = pcm[offset:offset + block]
+        real = sum(x * y for x, y in zip(part, cosine))
+        imag = sum(x * y for x, y in zip(part, sine))
+        tone_power = 2 * (real**2 + imag**2) / block**2
+        total_power = sum(x * x for x in part) / block
+        db = 10 * math.log10(max(1, tone_power) / 32768**2)
+        recent.append(db if tone_power >= total_power * 0.5 and db >= LOOPBACK_MIN_DB else None)
+        detected = [level for level in recent if level is not None]
+        if len(detected) >= 16:
+            return min(detected)
+    return None
+
+
 def capture_lock():
     """Take the shared YouTube / course capture lock; returns its release function."""
     sys.path.insert(0, str(FKB_LIB))
@@ -207,11 +272,8 @@ def capture_lock():
 class AudioRoute:
     """Pick an output -> input pair that verifiably carries sound, then restore the output.
 
-    Each session plays a two-second test tone on every candidate pair until one is
-    recorded above LOOPBACK_MIN_DB, so a wrong default output (for example Jump
-    Desktop Audio after a remote session) is corrected instead of recorded as
-    silence. The shared capture lock is held while probing so a course recording
-    is never disturbed. During the recording fkb-rec repairs output changes itself.
+    Probe the current Jump loopback or the configured local routes while holding
+    the shared capture lock. The supervised parent verifies the restored output.
     """
 
     def __init__(self, routes=ROUTES, hold_lock=True):
@@ -226,6 +288,14 @@ class AudioRoute:
         release = capture_lock() if self.hold_lock else (lambda: None)
         try:
             self.previous = default_output()
+            if self.previous == 'Jump Desktop Audio' and self.routes == ROUTES:
+                self.output = self.previous  # The Jump probe never changes the default.
+                level = jump_loopback_level()
+                self.levels['Jump Desktop Audio->Jump Desktop Audio'] = level
+                if level is None:
+                    raise PlaybackStopped('Jump Desktop Audio에서 시험음을 검증하지 못했습니다')
+                self.input = self.previous
+                return self
             problems = []
             for output, input_name in self.routes:
                 try:

@@ -1,3 +1,4 @@
+import math
 import unittest
 from unittest.mock import Mock, patch
 
@@ -67,6 +68,34 @@ class AudioRouteTest(unittest.TestCase):
             with AudioRoute():
                 pass
         self.assertEqual(calls, [])
+
+    def test_jump_verifies_the_existing_output_without_switching(self):
+        patches, calls, released = self.route({}, previous='Jump Desktop Audio')
+        with patches[0], patches[1], patches[2], patches[3] as local, patch.object(
+                autoplay, 'jump_loopback_level', return_value=-38):
+            with AudioRoute() as route:
+                self.assertEqual((route.output, route.input), ('Jump Desktop Audio',) * 2)
+            local.assert_not_called()
+        self.assertEqual(calls, [])
+        self.assertEqual(released, [True])
+
+    def test_unverified_jump_stops_without_switching_or_trying_another_route(self):
+        patches, calls, released = self.route({}, previous='Jump Desktop Audio')
+        with patches[0], patches[1], patches[2], patches[3] as local, patch.object(
+                autoplay, 'jump_loopback_level', return_value=None):
+            with self.assertRaises(autoplay.PlaybackStopped):
+                AudioRoute().__enter__()
+            local.assert_not_called()
+        self.assertEqual(calls, [])
+        self.assertEqual(released, [True])
+
+    def test_only_the_calibration_tone_passes(self):
+        def signal(hz, samples):
+            return [round(700 * math.sin(2 * math.pi * hz * i / 16000)) for i in range(samples)]
+
+        self.assertIsNotNone(autoplay.coherent_tone_level(signal(660, 16000)))
+        for pcm in ([0] * 16000, signal(440, 16000), signal(660, 1600)):
+            self.assertIsNone(autoplay.coherent_tone_level(pcm))
 
     def test_held_capture_lock_is_busy_not_a_failure(self):
         with patch.object(autoplay, 'capture_lock', side_effect=autoplay.CaptureBusy('active')):
