@@ -176,14 +176,19 @@ Guidelines:
                 transcript=transcript
             )
 
-            response = self.client.chat.completions.create(
-                model=self.model,
-                max_tokens=self.max_tokens,
-                messages=[
+            request_kwargs = {
+                "model": self.model,
+                "max_tokens": self.max_tokens,
+                "messages": [
                     {"role": "system", "content": self.SYSTEM_PROMPT},
                     {"role": "user", "content": user_prompt}
                 ]
-            )
+            }
+            if self.provider == "opencode-go":
+                # DeepSeek V4.1 Flash reasons by default and can spend the whole
+                # output budget before emitting the summary text.
+                request_kwargs["extra_body"] = {"reasoning_effort": "none"}
+            response = self.client.chat.completions.create(**request_kwargs)
 
             # MiniMax can return HTTP 200 with an error envelope and no choices;
             # guard against indexing an empty list before unwrapping.

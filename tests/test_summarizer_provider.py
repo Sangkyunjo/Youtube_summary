@@ -51,6 +51,30 @@ class SummarizerProviderTest(unittest.TestCase):
         self.assertEqual(kwargs["default_headers"]["User-Agent"], "TrillionStack-YouTubeSummary/1.0")
         self.assertTrue(kwargs["default_headers"]["X-OpenCode-Session"])
 
+    def test_opencode_go_summary_disables_reasoning(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        client = MagicMock()
+        response = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(
+                content="**개요**\n요약\n\n**핵심 포인트**\n- 사실\n\n**주요 인용구**\n\n**핵심 요점**\n- 결론"
+            ))]
+        )
+        client.chat.completions.create.return_value = response
+        config = {"llm": {"provider": "opencode-go"}}
+        with (
+            patch.object(summarizer, "load_config", return_value=config),
+            patch.object(summarizer, "get_env", return_value="go-test-key"),
+            patch.object(summarizer.openai, "OpenAI", return_value=client),
+        ):
+            instance = summarizer.Summarizer()
+            result = instance.summarize("스크립트 본문", "제목", "채널")
+
+        self.assertIsNotNone(result)
+        kwargs = client.chat.completions.create.call_args.kwargs
+        self.assertEqual(kwargs["extra_body"], {"reasoning_effort": "none"})
+
 
 if __name__ == "__main__":
     unittest.main()
