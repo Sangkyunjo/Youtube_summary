@@ -23,11 +23,33 @@ class SummarizerProviderTest(unittest.TestCase):
             base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
         )
 
-    def test_repository_config_selects_qwen(self):
+    def test_repository_config_selects_opencode_go(self):
         config = summarizer.load_config()
 
-        self.assertEqual(config["llm"]["provider"], "qwen")
-        self.assertEqual(config["qwen"]["model"], "qwen-plus")
+        self.assertEqual(config["llm"]["provider"], "opencode-go")
+        self.assertEqual(config["opencode-go"]["model"], "deepseek-v4.1-flash")
+        self.assertEqual(
+            config["opencode-go"]["base_url"],
+            "https://opencode.ai/inference/go/openai/v1",
+        )
+
+    def test_opencode_go_configures_session_header_and_key(self):
+        client = object()
+        config = {"llm": {"provider": "opencode-go"}}
+        with (
+            patch.object(summarizer, "load_config", return_value=config),
+            patch.object(summarizer, "get_env", return_value="go-test-key"),
+            patch.object(summarizer.openai, "OpenAI", return_value=client) as openai_client,
+        ):
+            instance = summarizer.Summarizer()
+
+        self.assertEqual(instance.provider, "opencode-go")
+        self.assertEqual(instance.model, "deepseek-v4.1-flash")
+        kwargs = openai_client.call_args.kwargs
+        self.assertEqual(kwargs["api_key"], "go-test-key")
+        self.assertEqual(kwargs["base_url"], "https://opencode.ai/inference/go/openai/v1")
+        self.assertEqual(kwargs["default_headers"]["User-Agent"], "TrillionStack-YouTubeSummary/1.0")
+        self.assertTrue(kwargs["default_headers"]["X-OpenCode-Session"])
 
 
 if __name__ == "__main__":

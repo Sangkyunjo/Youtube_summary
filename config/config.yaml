@@ -1,9 +1,17 @@
 # YouTube Summary System Configuration
 
 # LLM provider selection
-# Options: "qwen" (default), "minimax", "openai"
+# Options: "opencode-go", "qwen" (default if omitted), "minimax", "openai"
+# 2026-12-23 subscription cutover: routine summarisation uses OpenCode Go.
 llm:
-  provider: "qwen"
+  provider: "opencode-go"
+
+# OpenCode Go API settings (OpenAI-compatible endpoint).
+# API key is injected as OPENCODE_GO_API_KEY by the Airflow runtime.
+opencode-go:
+  model: "deepseek-v4.1-flash"
+  max_tokens: 4096
+  base_url: "https://opencode.ai/inference/go/openai/v1"
 
 # Qwen API settings (Alibaba DashScope OpenAI-compatible endpoint)
 # API key is injected as QWEN_API_KEY by the Airflow runtime.

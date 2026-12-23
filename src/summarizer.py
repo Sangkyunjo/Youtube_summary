@@ -1,10 +1,12 @@
 """
 Summarization module using an OpenAI-compatible LLM API.
-Supports Qwen (default), MiniMax, and OpenAI providers via config.
+Supports OpenCode Go (current cutover routine lane), Qwen (fallback default),
+MiniMax, and OpenAI providers via config.
 Generates structured summaries with overview, key points, quotes, and takeaways.
 """
 
 from typing import Optional
+import uuid
 
 import openai
 
@@ -71,6 +73,12 @@ Guidelines:
 ..."""
 
     PROVIDER_DEFAULTS = {
+        "opencode-go": {
+            "model": "deepseek-v4.1-flash",
+            "max_tokens": 4096,
+            "base_url": "https://opencode.ai/inference/go/openai/v1",
+            "api_key_env": "OPENCODE_GO_API_KEY",
+        },
         "qwen": {
             "model": "qwen-plus",
             "max_tokens": 4096,
@@ -125,6 +133,11 @@ Guidelines:
         client_kwargs = {"api_key": api_key}
         if base_url:
             client_kwargs["base_url"] = base_url
+        if provider == "opencode-go":
+            client_kwargs["default_headers"] = {
+                "User-Agent": "TrillionStack-YouTubeSummary/1.0",
+                "X-OpenCode-Session": str(uuid.uuid4()),
+            }
         self.client = openai.OpenAI(**client_kwargs)
         logger.info(
             f"Summarizer initialized - provider: {self.provider}, "

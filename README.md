@@ -10,7 +10,8 @@ picks in Telegram, and sends a morning briefing (market, picked videos, Trillion
    NarrativeRadar/playback backlog. A video neither picked nor excluded returns the next day
    (marked `이월`); `제외 2,5` / `제외 나머지` drop videos from every later list, `제외취소 2` undoes it
 2. The user replies with numbers; each pick is transcribed (visible transcript, else supervised
-   playback at 10:00) and summarized with Qwen through Alibaba DashScope into `summaries/`
+   playback at 10:00) and summarized with OpenCode Go (DeepSeek V4.1 Flash) through its
+   OpenAI-compatible endpoint into `summaries/` (Qwen remains a config fallback).
 3. When the picks are done (or `없음`, or 10:00) the bot sends the morning briefing: market and
    dashboard parts from `~/TrillionStack/scripts/morning_brief.py`, the video part from
    `main.py --brief-digest` (per-video lines + one synthesis when two or more videos)
