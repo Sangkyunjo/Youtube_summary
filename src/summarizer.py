@@ -74,7 +74,7 @@ Guidelines:
 
     PROVIDER_DEFAULTS = {
         "opencode-go": {
-            "model": "deepseek-v4.1-flash",
+            "model": "glm-5.3-flash",
             "max_tokens": 4096,
             "base_url": "https://opencode.ai/inference/go/openai/v1",
             "api_key_env": "OPENCODE_GO_API_KEY",

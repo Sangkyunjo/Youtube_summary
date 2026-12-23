@@ -9,7 +9,7 @@ llm:
 # OpenCode Go API settings (OpenAI-compatible endpoint).
 # API key is injected as OPENCODE_GO_API_KEY by the Airflow runtime.
 opencode-go:
-  model: "deepseek-v4.1-flash"
+  model: "glm-5.3-flash"
   max_tokens: 4096
   base_url: "https://opencode.ai/inference/go/openai/v1"
 

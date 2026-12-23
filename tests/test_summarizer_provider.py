@@ -27,7 +27,7 @@ class SummarizerProviderTest(unittest.TestCase):
         config = summarizer.load_config()
 
         self.assertEqual(config["llm"]["provider"], "opencode-go")
-        self.assertEqual(config["opencode-go"]["model"], "deepseek-v4.1-flash")
+        self.assertEqual(config["opencode-go"]["model"], "glm-5.3-flash")
         self.assertEqual(
             config["opencode-go"]["base_url"],
             "https://opencode.ai/inference/go/openai/v1",
@@ -44,7 +44,7 @@ class SummarizerProviderTest(unittest.TestCase):
             instance = summarizer.Summarizer()
 
         self.assertEqual(instance.provider, "opencode-go")
-        self.assertEqual(instance.model, "deepseek-v4.1-flash")
+        self.assertEqual(instance.model, "glm-5.3-flash")
         kwargs = openai_client.call_args.kwargs
         self.assertEqual(kwargs["api_key"], "go-test-key")
         self.assertEqual(kwargs["base_url"], "https://opencode.ai/inference/go/openai/v1")
