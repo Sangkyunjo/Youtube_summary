@@ -10,7 +10,7 @@ picks in Telegram, and sends a morning briefing (market, picked videos, Trillion
    NarrativeRadar/playback backlog. A video neither picked nor excluded returns the next day
    (marked `이월`); `제외 2,5` / `제외 나머지` drop videos from every later list, `제외취소 2` undoes it
 2. The user replies with numbers; each pick is transcribed (visible transcript, else supervised
-   playback at 13:00) and summarized with Qwen through Alibaba DashScope into `summaries/`
+   playback at 10:00) and summarized with Qwen through Alibaba DashScope into `summaries/`
 3. When the picks are done (or `없음`, or 10:00) the bot sends the morning briefing: market and
    dashboard parts from `~/TrillionStack/scripts/morning_brief.py`, the video part from
    `main.py --brief-digest` (per-video lines + one synthesis when two or more videos)
@@ -317,12 +317,41 @@ after the new ones (`· 이월`), so a morning without an answer loses nothing; 
 keeps videos off every later list (`excluded` in `data/playback_bot.sqlite3`, kept 90 days);
 `제외취소 2` undoes it, and picking an excluded video undoes it too. Picked videos are never
 excluded (`중단` stops them). `목록` marks `이월`, `처리 요청` and `제외`. The 30-day age cap still
-applies. Processing starts as soon as the user picks (08:00–23:00). The
-briefing goes out once a day in three messages (증시 / 구독 영상 정리 / 기억해 둘 것) when the picks
-are done, at once on `없음` or an empty offer, and at 10:00 with what is done by then; videos done
-later follow as `[추가 영상 정리]`, and the 13:00 supervised playback task sends
+applies. Processing starts as soon as the user picks (08:00–23:00 KST). Unfinished picks stay
+in the queue and resume at 08:00 the next day, with a fresh three-hour allowance. `중단` holds
+the queue until the user sends `계속`. The briefing goes out once a day in three messages
+(증시 / 구독 영상 정리 / 기억해 둘 것) when the queue finishes, at once on `없음` or an empty offer
+when there is no active work, and at 10:00 with what is done by then (a list sent
+at or after 10:00, e.g. after a late login, gets two hours; with no list at all the briefing goes at
+12:00). After a boot the list lookup retries every minute ten times, then every 15 minutes. Videos done
+later follow as `[추가 영상 정리]`, and the 10:00 supervised playback task sends
 `playback_bot.py digest IDS` (`[오후 영상 정리]`). `브리핑` sends it again; `playback_bot.py brief`
 does the same from a shell. The text below describes the 2026-11-05 design.
+
+Since 2026-11-28 (`src/bot_chat.py`):
+- **Headers.** Every message the bot starts opens with one header: `❓ 답장 필요`, `⏰ 다시 알림`,
+  `📰 브리핑`, `📊 리포트`, `⏳ 진행`, `✅ 완료`, `ℹ️ 알림`. The briefing parts are numbered
+  (`아침 브리핑 2/4`).
+- **Question ledger.** The `questions` table of `data/playback_bot.sqlite3` records video selection
+  and `계속/중단` questions. A question ends as answered, superseded or expired, and its buttons are taken away.
+- **Buttons.** The list has [전체 처리] [오늘은 없음]. The continuation question has [3시간 더] [중단].
+  Both also accept text answers.
+- **Replies.** A Telegram reply to a question message answers that question. A reply to a
+  superseded list is refused, because its numbers changed.
+- **Open questions.** `질문` lists every open question with how to answer it and what happens
+  without an answer. Unreadable text gets the same list. The list also follows the briefing once.
+- **Plain-word exclusions.** `2,4 빼줘` and `나머지는 빼줘` work. `… 빼고 …` (except) is never
+  read as an exclusion.
+- **Progress.** One progress message per session is edited after each video, with a [중단] button.
+  When the session ends, one `✅ 완료` or `ℹ️ 알림` message is sent.
+- **Unanswered `계속/중단`.** It is asked again once after an hour. The question expires at 23:00
+  and the remaining videos resume at 08:00 the following day.
+
+Since 2026-12-12, `notify --kind report TEXT` delivers 월가아재 Live results and the weekly reports
+to the bot configured by `TELEGRAM_REPORT_BOT_TOKEN`. `ask valuation TEXT` and
+`valuation-notify TEXT` deliver to the bot configured by `TELEGRAM_VALUATION_BOT_TOKEN`.
+`valuation-serve` receives its approval buttons and replies, with a separate question ledger and
+update offset in `data/valuation_bot.sqlite3`. The daily video bot uses `TELEGRAM_HERMES_*`.
 
 The caption endpoint blocks this host after about eleven requests, so a host-side
 bot offers real-time playback instead. It reuses the supervised worker above but
@@ -347,8 +376,8 @@ can replace the human observer with an automated one when explicitly enabled.
 - **Outputs.** Each verified transcript is summarized into the NarrativeRadar inbox
   and `summaries/` (`main.py --deliver-ready VIDEO_ID`).
 - **Limits.** After every three hours of processing the bot asks `계속` or `중단`.
-  Playback runs only 09:00–23:00 KST, and a video that cannot finish before 23:00
-  waits for the next offer.
+  Playback runs only 08:00–23:00 KST. The queue waits until 08:00 the next day when the
+  next video needs more time than remains in the current window.
 
 Service files: `launchd/com.sangkyun.youtube-summary.playback-bot.plist` (symlinked
 into `~/Library/LaunchAgents`), host environment `.venv-host` (Python 3.12,

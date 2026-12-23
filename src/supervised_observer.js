@@ -59,21 +59,82 @@
   // Call repeatedly until ready: one browser tool call is limited to about 45 s.
   window.__ytPrepare = async (vid, maxMs = 35000) => {
     const start = Date.now();
+    let reason = "missing-video";
+    let playError = null;
+    let lastNudge = 0;
+    const visibleText = (selector) => {
+      const el = document.querySelector(selector);
+      if (!el || !el.getClientRects().length) return null;
+      return (el.innerText || "").replace(/\s+/g, " ").trim().slice(0, 120) || null;
+    };
+    const diagnose = () => {
+      const v = document.querySelector('video');
+      return {
+        reason,
+        expected: vid,
+        actual: new URL(location.href).searchParams.get('v'),
+        ad: !!(document.querySelector('#movie_player')?.classList.contains('ad-showing')),
+        paused: v ? v.paused : null,
+        ready_state: v ? v.readyState : null,
+        network_state: v ? v.networkState : null,
+        duration: v && Number.isFinite(v.duration) ? Math.round(v.duration * 1000) / 1000 : null,
+        play_error: playError,
+        media_error: v?.error ? {code: v.error.code, message: (v.error.message || "").slice(0, 80)} : null,
+        message: visibleText('#movie_player .ytp-error') || visibleText('ytd-enforcement-message-view-model')
+          || visibleText('yt-playability-error-supported-renderers'),
+      };
+    };
+    // Some pages open paused with no media metadata yet. Ask the visible <video> to load,
+    // but never wait on the play promise because a stalled ad or media request can hang it.
+    const nudge = (v) => {
+      if (Date.now() - lastNudge < 2000) return;
+      lastNudge = Date.now();
+      try {
+        const pending = v.play();
+        if (pending && typeof pending.then === "function") {
+          pending.then(() => { playError = null; }, (error) => {
+            playError = (error && error.name) || "play-rejected";
+          });
+        }
+      } catch (error) {
+        playError = (error && error.name) || "play-failed";
+      }
+    };
     while (Date.now() - start < maxMs) {
       const s = sample();
-      if (s.error) return JSON.stringify({ ready: false, error: s.error });
+      if (s.error) {
+        reason = "player-error";
+        return JSON.stringify({ ready: false, error: s.error, diagnostics: diagnose() });
+      }
       const v = document.querySelector('video');
-      if (s.video_id === vid && v && !s.ad && isFinite(s.duration) && s.duration > 1) {
+      if (!v) {
+        reason = "missing-video";
+      } else if (s.video_id !== vid) {
+        reason = "video-id-mismatch";
+      } else if (s.ad) {
+        reason = "ad-playing";
+        // The transcript panel or a previous pause can leave the ad paused; it never ends then.
+        if (v.paused) nudge(v);
+      } else if (!Number.isFinite(v.duration)) {
+        reason = v.duration === Infinity ? "non-finite-duration" : "duration-not-loaded";
+        // Autoplay-off or compact pages may leave the media idle before metadata arrives.
+        if (v.paused) nudge(v);
+      } else if (v.duration <= 1) {
+        reason = "duration-too-short";
+      } else {
         v.pause(); v.currentTime = 0; v.playbackRate = 1; v.muted = false;
         if (v.volume === 0) v.volume = 1;
         await sleep(500);
-        return JSON.stringify(Object.assign({ ready: true }, sample()));
+        const ready = sample();
+        if (ready.video_id === vid && !ready.ad && Number.isFinite(ready.duration) && ready.duration > 1) {
+          return JSON.stringify(Object.assign({ ready: true }, ready));
+        }
+        reason = "player-changed-during-prepare";
+        continue;
       }
-      // The transcript panel or a previous pause can leave the ad paused; it never ends then.
-      if (s.ad && v && v.paused) v.play();
-      await sleep(1000);
+      await sleep(500);
     }
-    return JSON.stringify({ ready: false, waiting: true });
+    return JSON.stringify({ ready: false, waiting: true, diagnostics: diagnose() });
   };
 
   window.__ytStart = async () => {
